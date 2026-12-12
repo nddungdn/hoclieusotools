@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="description" content="Tiện ích hỗ trợ giáo viên THCS tạo ma trận, bản đặc tả, đề kiểm tra và hướng dẫn chấm môn Giáo dục công dân." />
   <title>Ra đề kiểm tra GDCD THCS</title>
-  <link rel="stylesheet" href="styles.css?v=2.7.0" />
+  <link rel="stylesheet" href="styles.css?v=3.0.0" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
 </head>
 <body autocomplete="off">
@@ -33,7 +33,7 @@
       <span
         class="header-pill version-badge"
         id="versionBadge"
-      >V2.7.0</span>
+      >V3.0.0</span>
     </div>
 
   </div>
@@ -102,12 +102,15 @@
         </div>
 
         <div class="api-card">
-          <div class="api-title"><div><h3>Gemini API cá nhân · gọi trực tiếp</h3><p>Trình duyệt gửi yêu cầu thẳng tới Google bằng key do giáo viên nhập.</p></div><span class="status-dot neutral" id="apiDot"></span></div>
-          <div class="api-row"><div class="api-input-wrap"><input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Dán API key AIza… hoặc AQ.…" /><button type="button" class="icon-btn" id="toggleKey" aria-label="Hiện/ẩn API key">👁</button></div></div>
-          <a id="apiGuide" class="text-link" target="_blank" rel="noopener">Tạo hoặc quản lí key trong Google AI Studio ↗</a>
+          <div class="api-title"><div><h3>API cá nhân · Multi AI</h3><p>Chọn nhà cung cấp. Dữ liệu đề được gửi trực tiếp đến nhà cung cấp đã chọn.</p></div><span class="status-dot neutral" id="apiDot"></span></div>
+          <label>Nhà cung cấp AI<select id="aiProvider"><option value="gemini">Google Gemini</option><option value="openai">OpenAI (GPT / ChatGPT)</option><option value="openrouter">OpenRouter</option><option value="grok">xAI (Grok)</option><option value="deepseek">DeepSeek</option><option value="groq">Groq</option><option value="mistral">Mistral AI</option></select></label>
+          <div class="notice compact"><strong>Bảo mật:</strong> Gọi từ trình duyệt có rủi ro lộ key qua tiện ích trình duyệt hoặc mã độc; OpenAI khuyến cáo dùng máy chủ bảo mật. Chỉ dùng key cá nhân riêng cho ứng dụng, có giới hạn chi phí/quyền, không dùng key quản trị. Không lưu key trên GitHub hoặc máy chủ của ứng dụng.</div>
+          <label class="choice-card"><input type="checkbox" id="apiConsent" /><span>Tôi hiểu rủi ro gọi API từ trình duyệt và đồng ý gửi dữ liệu đến nhà cung cấp đã chọn.</span></label>
+          <div class="api-row"><div class="api-input-wrap"><input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Nhập API key cá nhân" /><button type="button" class="icon-btn" id="toggleKey" aria-label="Hiện/ẩn API key">👁</button></div></div>
+          <a id="apiGuide" class="text-link" target="_blank" rel="noopener">Tạo hoặc quản lí API key ↗</a>
           <div class="api-row api-meta"><label>Model<select id="modelSelect"><option value="auto">Tự động · kiểm tra API để lấy danh sách</option></select></label><button type="button" class="btn secondary" id="testApiBtn">Kiểm tra AI</button></div>
-          <p class="provider-note compact-note">Tự động lấy danh sách model sinh văn bản từ Google, kiểm tra bằng một lượt JSON ngắn và chọn lại khi model ngừng hoạt động.</p>
-          <p class="status-line" id="apiStatus" aria-live="polite">Chưa kiểm tra Gemini API trực tiếp.</p>
+          <p class="provider-note compact-note">Lấy danh sách mô hình, sau đó thử sinh JSON. Chọn mô hình khác và kiểm tra lại nếu model hiện tại không đáp ứng. Lượt kiểm tra có thể phát sinh phí API.</p>
+          <p class="status-line" id="apiStatus" aria-live="polite">Chưa kiểm tra kết nối AI.</p>
           <a id="apiActionLink" class="text-link" href="#" target="_blank" rel="noopener" hidden>Xem hướng dẫn API ↗</a>
           <div class="notice compact"><strong>Dữ liệu của phiên:</strong> key, đề, lịch sử chỉnh sửa và tiến độ chỉ giữ trong bộ nhớ của tab. Tải lại hoặc đóng tab sẽ xóa. Prompt gọi AI có thể được xem trong trình duyệt.</div>
           <button type="button" class="btn ghost" id="clearSessionBtn">Xóa dữ liệu phiên ngay</button>
@@ -226,13 +229,13 @@
   </dialog>
 
   <script src="jszip.min.js"></script>
-  <script src="config.js?v=2.7.0"></script>
-  <script src="data.js?v=2.7.0"></script>
-  <script src="reliability.js?v=2.7.0"></script>
-  <script src="model-policy.js?v=2.7.0"></script>
-  <script src="session.js?v=2.7.0"></script>
-  <script src="prompts.js?v=2.7.0"></script>
-  <script src="direct-engine.js?v=2.7.0"></script>
-  <script src="app.js?v=2.7.0"></script>
+  <script src="config.js?v=3.0.0"></script>
+  <script src="data.js?v=3.0.0"></script>
+  <script src="reliability.js?v=3.0.0"></script>
+  <script src="model-policy.js?v=3.0.0"></script>
+  <script src="session.js?v=3.0.0"></script>
+  <script src="prompts.js?v=3.0.0"></script>
+  <script src="direct-engine.js?v=3.0.0"></script>
+  <script src="app.js?v=3.0.0"></script>
 </body>
 </html>

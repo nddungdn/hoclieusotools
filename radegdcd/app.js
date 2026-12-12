@@ -32,9 +32,12 @@ const countFmt = n => { n=nval(n); const i=Math.floor(n), f=n-i; if(Math.abs(f-.
 const mode = () => ($('input[name="mode"]:checked')||{}).value || 'normal';
 const SESSION=globalThis.GDCD_SESSION;
 const DIRECT=globalThis.GDCD_DIRECT_API;
-if(!SESSION||!DIRECT)throw new Error('Thiếu mã API trực tiếp. Hãy chép đủ các tệp của bản V2.7.0.');
-const aiProvider=()=> 'gemini';
-function aiRequestParams(){return {provider:'gemini',apiKey:($('#apiKey')?.value||'').trim(),model:$('#modelSelect')?.value||state.model||'auto',autoFallback:false};}
+if(!SESSION||!DIRECT)throw new Error('Thiếu mã API trực tiếp. Hãy chép đủ các tệp của bản V3.0.0.');
+const AI_PROVIDERS=CFG.AI_PROVIDERS||{};
+const aiProvider=()=>$('#aiProvider')?.value||'gemini';
+const providerLabel=()=>AI_PROVIDERS[aiProvider()]?.label||aiProvider();
+let apiCheckSequence=0;
+function aiRequestParams(){return {provider:aiProvider(),apiKey:($('#apiKey')?.value||'').trim(),model:$('#modelSelect')?.value||state.model||'auto',autoFallback:false,consent:!!$('#apiConsent')?.checked};}
 function modelLabel(id){return id;}
 
 function currentLessons(){ return (DATA.grades?.[state.grade]?.lessons || []); }
@@ -757,22 +760,36 @@ function renderModelSelect(models=[],labels={},recommended=''){
   const gemini=aiProvider()==='gemini';
   state.model=gemini?(models.includes(recommended)?recommended:'auto'):(recommended||models[0]||'');
   const sel=$('#modelSelect');if(!sel)return;sel.disabled=!models.length&&!gemini;
-  const auto=gemini?`<option value="auto" ${state.model==='auto'?'selected':''}>Tự động · Flash mới nhất tương thích</option>`:'';
+  const auto=gemini?`<option value="auto" ${state.model==='auto'?'selected':''}>Tự động · Flash tương thích</option>`:'';
   sel.innerHTML=auto+models.map(m=>`<option value="${esc(m)}" ${m===state.model?'selected':''}>${esc(labels[m]||modelLabel(m))}</option>`).join('')||'<option>Chưa có model...</option>';
 }
+function invalidateApi(message='Chưa kiểm tra kết nối AI.'){
+  apiCheckSequence++;state.apiOk=false;setApiStatus(message,'neutral');
+}
 function syncAiProviderUI(){
-  state.provider='gemini';state.apiOk=false;state.models=[];state.model='auto';
-  const sel=$('#modelSelect');if(sel){sel.disabled=true;sel.innerHTML='<option value="auto">Tự động · kiểm tra API để lấy danh sách model</option>';}
-  setApiStatus('Chưa kiểm tra Gemini API trực tiếp.','neutral');
+  state.provider=aiProvider();state.models=[];state.model='auto';invalidateApi('Chưa kiểm tra '+providerLabel()+'.');
+  const sel=$('#modelSelect');if(sel){sel.disabled=true;sel.innerHTML='<option value="auto">Kiểm tra API để lấy danh sách mô hình</option>';}
+  $('#apiGuide').href=AI_PROVIDERS[state.provider]?.guide||CFG.API_GUIDE_URL||'#';
+  $('#apiKey').placeholder=state.provider==='gemini'?'Dán API key AIza… hoặc AQ.…':'Nhập API key '+providerLabel();
+  $('#apiKey').value='';$('#apiKey').type='password';$('#apiConsent').checked=false;
 }
 async function testApi(){
-  const key=($('#apiKey').value||'').trim();if(!key){setApiStatus('Vui lòng nhập Gemini API key.','bad');return;}
+  const params=aiRequestParams();
+  if(!params.consent){setApiStatus('Vui lòng xác nhận cảnh báo bảo mật trước khi kiểm tra.','bad');return;}
+  if(!params.apiKey){setApiStatus('Vui lòng nhập API key '+providerLabel()+'.','bad');return;}
   const btn=$('#testApiBtn');btn.disabled=true;btn.textContent='Đang kiểm tra…';state.apiOk=false;
+  const seq=++apiCheckSequence,epoch=SESSION.epoch();
+  const current=()=>seq===apiCheckSequence&&epoch===SESSION.epoch();
   try{
-    const params=aiRequestParams(),data=await post('/api/test-provider',params);
-    renderModelSelect(data.models||[],{},params.model&&params.model!=='auto'&&(data.models||[]).includes(params.model)?params.model:'auto');
-    state.apiOk=true;state.provider='gemini';setApiStatus('✓ '+data.message,'ok');
-  }catch(error){if(error.errorCode!=='SESSION_CLOSED'){setApiStatus('✕ '+error.message,'bad',error.actionUrl||'',error.actionLabel||'Xem hướng dẫn API ↗');$('#modelSelect').disabled=true;}}
+    setApiStatus('Bước 1/2 · Đang lấy danh sách mô hình '+providerLabel()+'…');
+    const catalog=await post('/api/list-provider',params);if(!current())return;
+    renderModelSelect(catalog.models||[],{},params.model!=='auto'&&catalog.models.includes(params.model)?params.model:catalog.recommended);
+    const selected=$('#modelSelect').value||catalog.recommended;
+    setApiStatus('Bước 2/2 · Đang thử sinh JSON bằng '+selected+'…');
+    const data=await post('/api/test-provider',{...params,model:selected});if(!current())return;
+    renderModelSelect(data.models||catalog.models,{},data.recommended||selected);
+    state.apiOk=true;state.provider=params.provider;setApiStatus('✓ '+data.message,'ok');
+  }catch(error){if(current()&&error.errorCode!=='SESSION_CLOSED')setApiStatus('✕ '+error.message,'bad',error.actionUrl||'',error.actionLabel||'Xem hướng dẫn API ↗');}
   finally{btn.disabled=false;btn.textContent='Kiểm tra AI';}
 }
 function saveGenerationProgress(){/* Deliberately kept only in state.generationDraft in this document. */}
@@ -795,7 +812,7 @@ async function cancelGenerationJob(){
 }
 async function generateExam(){
   if(watchingJob)return;
-  if(!state.apiOk)return alert('Hãy kiểm tra Gemini API trước.');
+  if(!state.apiOk)return alert('Hãy kiểm tra nhà cung cấp AI trước.');
   if(!state.selected.size)return alert('Chưa chọn bài.');
   if(Math.abs(totalPoints()-10)>.001)return alert('Tổng điểm ma trận phải bằng 10,0.');
   const btn=$('#generateBtn'),box=$('#generateStatus');btn.disabled=true;box.classList.remove('hidden');watchingJob=true;
@@ -808,7 +825,7 @@ async function generateExam(){
     const fingerprint=REL.hash({payload,payloadHash:plan.payloadHash,version:plan.workerVersion});
     draft=state.generationDraft;
     if(!draft||draft.fingerprint!==fingerprint){draft={fingerprint,inputHash,payload,totalChunks:plan.totalChunks,nextIndex:0,parts:[],chunkMeta:[],retryAt:0};state.generationDraft=draft;}
-    if(Date.now()<Number(draft.retryAt||0))throw new Error(`Google yêu cầu chờ thêm ${Math.ceil((draft.retryAt-Date.now())/1000)} giây. Phần đã đạt vẫn được giữ trong tab.`);
+    if(Date.now()<Number(draft.retryAt||0))throw new Error(`Nhà cung cấp AI yêu cầu chờ thêm ${Math.ceil((draft.retryAt-Date.now())/1000)} giây. Phần đã đạt vẫn được giữ trong tab.`);
     const missingSources=(plan.sourceCoverage||[]).filter(x=>!x.hasTextbookSource).length;
     draft.sourceNote=missingSources?`Chưa nạp học liệu riêng cho ${missingSources} bài; AI đang dùng đặc tả. Giáo viên cần đối chiếu SGK.`:'';
     for(let i=draft.nextIndex;i<draft.totalChunks;i++){
@@ -917,7 +934,7 @@ function renderAudit(){
   const qIssues=quality.filter(isRepairableQuestionIssue);
   const qGroups=groupRepairableQuestionIssues(qIssues);
   const audits=[
-    [state.apiOk,'Nhà cung cấp AI',state.apiOk?`Đã kiểm tra ${'Gemini API trực tiếp'}`:'Chưa kiểm tra'],
+    [state.apiOk,'Nhà cung cấp AI',state.apiOk?`Đã kiểm tra ${providerLabel()}`:'Chưa kiểm tra'],
     [state.selected.size>0,'Phạm vi bài',`${state.selected.size} bài được chọn`],
     [Math.abs(totalPoints()-10)<.001,'Tổng điểm ma trận',`${fmt(totalPoints())}/10,0 điểm`],
     [allConfigs().every(x=>{const l=lessonById(x.lessonId),lev=LEVELS.find(y=>y.id===x.level);return Boolean(effectiveDescriptor(l,lev)||ensureTeacherSpec(x.lessonId)[x.level]);}),'Đặc tả theo bài','Mọi ô ma trận đều có nguồn đặc tả tương ứng'],
@@ -1367,7 +1384,7 @@ function bind(){
   $('#clearSessionBtn').addEventListener('click',()=>SESSION.clear());
   $('#lessonSourcesFile').addEventListener('change',event=>{void importLessonSources(event.target.files?.[0]);});
   $('#toggleKey').addEventListener('click',()=>{$('#apiKey').type=$('#apiKey').type==='password'?'text':'password';});
-  $('#testApiBtn').addEventListener('click',testApi);$('#modelSelect').addEventListener('change',e=>state.model=e.target.value);$$('input[name="aiProvider"]').forEach(r=>r.addEventListener('change',syncAiProviderUI));
+  $('#testApiBtn').addEventListener('click',testApi);$('#modelSelect').addEventListener('change',e=>{state.model=e.target.value;invalidateApi('Đã đổi mô hình. Hãy kiểm tra AI lại.');});$('#aiProvider').addEventListener('change',syncAiProviderUI);$('#apiKey').addEventListener('input',()=>{invalidateApi('Đã thay đổi API key. Hãy kiểm tra AI lại.');state.models=[];state.model='auto';$('#modelSelect').innerHTML='<option value="auto">Kiểm tra API để lấy danh sách mô hình</option>';$('#modelSelect').disabled=true;});$('#apiConsent').addEventListener('change',()=>invalidateApi('Hãy kiểm tra AI trước khi sử dụng.'));
   $('input[name="mode"][value="7991"]').addEventListener('change',()=>{renderMatrix();});$('input[name="mode"][value="normal"]').addEventListener('change',()=>{renderMatrix();});
   $('#addConfigBtn').addEventListener('click',()=>{state.dialog.rows.push(state.dialog.form==='tn'?{subtype:'single',count:1,points:.25}:{essayType:'direct',count:1,points:1,partsCount:1,partPoints:[1]});renderConfigRows();});
   $('#closeDialog').addEventListener('click',()=>$('#matrixDialog').close());$('#cancelDialog').addEventListener('click',()=>$('#matrixDialog').close());
