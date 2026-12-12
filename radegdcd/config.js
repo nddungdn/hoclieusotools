@@ -1,5 +1,5 @@
 window.APP_CONFIG = {
-  APP_VERSION: "3.1.0",
+  APP_VERSION: "3.1.1",
   API_GUIDE_URL: "https://aistudio.google.com/apikey",
   STORAGE_MODE: "memory-only",
   AI_PROVIDERS: {

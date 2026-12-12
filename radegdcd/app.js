@@ -32,11 +32,39 @@ const countFmt = n => { n=nval(n); const i=Math.floor(n), f=n-i; if(Math.abs(f-.
 const mode = () => ($('input[name="mode"]:checked')||{}).value || 'normal';
 const SESSION=globalThis.GDCD_SESSION;
 const DIRECT=globalThis.GDCD_DIRECT_API;
-if(!SESSION||!DIRECT)throw new Error('Thiếu mã API trực tiếp. Hãy chép đủ các tệp của bản V3.1.0.');
+if(!SESSION||!DIRECT)throw new Error('Thiếu mã API trực tiếp. Hãy chép đủ các tệp của bản V3.1.1.');
 const AI_PROVIDERS=CFG.AI_PROVIDERS||{};
 const aiProvider=()=>$('#aiProvider')?.value||'gemini';
 const providerLabel=()=>AI_PROVIDERS[aiProvider()]?.label||aiProvider();
 let apiCheckSequence=0;
+// Session-only rate-limit state; never store raw credentials in the map.
+const apiCooldowns=new Map();
+async function cooldownScope(params){
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(params.apiKey));
+  return params.provider+'|'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+function cooldownFor(scope,model,now=Date.now()){
+  for(const [k,v] of apiCooldowns)if(v.until<=now)apiCooldowns.delete(k);
+  const entries=[apiCooldowns.get(scope+'|*'),apiCooldowns.get(scope+'|'+model)].filter(Boolean);
+  return entries.sort((a,b)=>b.until-a.until)[0]||null;
+}
+function recordCooldown(scope,model,params,error,now=Date.now()){
+  const ms=Number(error.retryAfterMs||0);
+  if(!Number.isFinite(ms)||ms<=0)return null;
+  const globalQuota=error.quotaKind==='day'||error.quotaKind==='account'||ms>=3600000;
+  const k=scope+'|'+(globalQuota?'*':model);
+  const entry={until:now+ms,provider:params.provider,model,kind:error.quotaKind||'',code:error.errorCode||error.code||'',status:Number(error.status||error.httpStatus||0)};
+  if(!apiCooldowns.has(k)||apiCooldowns.get(k).until<entry.until)apiCooldowns.set(k,entry);
+  return apiCooldowns.get(k);
+}
+function cooldownMessage(entry,now=Date.now()){
+  const seconds=Math.max(0,Math.ceil((entry.until-now)/1000)),hours=Math.floor(seconds/3600),minutes=Math.floor(seconds%3600/60),secs=seconds%60;
+  const duration=[hours?hours+' giờ':'',minutes?minutes+' phút':'',secs?secs+' giây':''].filter(Boolean).join(' ')||'0 giây';
+  const time=new Date(entry.until).toLocaleString('vi-VN');
+  const label=AI_PROVIDERS[entry.provider]?.label||entry.provider;
+  const reason=entry.kind==='day'?'Hết hạn mức ngày':entry.kind==='account'?'Hạn mức tài khoản':entry.status===429?'Giới hạn lượt gọi/hạn mức': 'Dịch vụ yêu cầu tạm chờ';
+  return label+' · '+entry.model+': '+reason+' ('+(entry.code||'API_LIMIT')+(entry.status?' · HTTP '+entry.status:'')+'). Thời gian chờ còn '+duration+', đến khoảng '+time+' theo giờ thiết bị. Bạn có thể quay về Thiết lập, chọn nhà cung cấp AI khác, kiểm tra API rồi bấm Tạo đề để tiếp tục. Không tải lại hoặc đóng tab.';
+}
 function aiRequestParams(){return {provider:aiProvider(),apiKey:($('#apiKey')?.value||'').trim(),model:$('#modelSelect')?.value||state.model||'auto',autoFallback:false,consent:!!$('#apiConsent')?.checked};}
 function modelLabel(id){return id;}
 
@@ -820,13 +848,13 @@ async function generateExam(){
   const epoch=SESSION.epoch();let draft;
   $('#cancelGenerationBtn')?.classList.remove('hidden');if($('#cancelGenerationBtn'))$('#cancelGenerationBtn').textContent='Dừng tạo đề';
   try{
-    const params=aiRequestParams(),payload=buildPayload(),inputHash=REL.hash(payload);
+    const params=aiRequestParams(),scope=await cooldownScope(params),payload=buildPayload(),inputHash=REL.hash(payload);if(epoch!==SESSION.epoch())return;
     const errors=REL.matrixIssues(payload.matrix,payload.lessons);if(errors.length)throw new Error(errors.join(' '));
     const plan=await post('/api/generation-plan',{payload});if(epoch!==SESSION.epoch())return;
     const fingerprint=REL.hash({payload,payloadHash:plan.payloadHash,version:plan.workerVersion});
     draft=state.generationDraft;
-    if(!draft||draft.fingerprint!==fingerprint){draft={fingerprint,inputHash,payload,totalChunks:plan.totalChunks,nextIndex:0,parts:[],chunkMeta:[],retryAt:0};state.generationDraft=draft;}
-    if(Date.now()<Number(draft.retryAt||0))throw new Error(`Nhà cung cấp AI yêu cầu chờ thêm ${Math.ceil((draft.retryAt-Date.now())/1000)} giây. Phần đã đạt vẫn được giữ trong tab.`);
+    if(!draft||draft.fingerprint!==fingerprint){draft={fingerprint,inputHash,payload,totalChunks:plan.totalChunks,nextIndex:0,parts:[],chunkMeta:[],};state.generationDraft=draft;}
+    const cooldown=cooldownFor(scope,params.model);if(cooldown)throw Object.assign(new Error(cooldownMessage(cooldown)),{cooldownNotice:true});
     const missingSources=(plan.sourceCoverage||[]).filter(x=>!x.hasTextbookSource).length;
     draft.sourceNote=missingSources?`Chưa nạp học liệu riêng cho ${missingSources} bài; AI đang dùng đặc tả. Giáo viên cần đối chiếu SGK.`:'';
     for(let i=draft.nextIndex;i<draft.totalChunks;i++){
@@ -846,7 +874,11 @@ Tiến độ chỉ giữ trong tab này; tải lại hoặc đóng trang sẽ x�
           if(epoch!==SESSION.epoch())return;
           if(error.partialQuestions?.length)part.questions=error.partialQuestions;
           if(error.pendingQuestions?.length)part.pending=error.pendingQuestions;
-          if(error.retryAfterMs)draft.retryAt=Date.now()+error.retryAfterMs;
+          const entry=recordCooldown(scope,params.model,params,error);
+          if(entry)throw Object.assign(new Error(cooldownMessage(entry)),{cooldownNotice:true});
+          if(['AI_QUOTA_EXHAUSTED','AI_BILLING','GOOGLE_DAILY_LIMIT'].includes(error.errorCode||error.code)){
+            throw Object.assign(new Error((AI_PROVIDERS[params.provider]?.label||params.provider)+' · '+params.model+': '+error.message+' Quay về Thiết lập để đổi nhà cung cấp hoặc kiểm tra hạn mức/thanh toán của tài khoản, sau đó tiếp tục tạo đề. Không tải lại tab.'),{cooldownNotice:true});
+          }
           throw error;
         }
       }
@@ -862,7 +894,7 @@ Tiến độ chỉ giữ trong tab này; tải lại hoặc đóng trang sẽ x�
     state.exam=exam;state.editHistory=[];state.reviewProposal=null;state.aiReview=null;state.generationDraft=null;
     renderExam();renderAudit();renderReviewWorkspace();resetReviewConfirmation();
     box.textContent='✓ Đã đủ câu, đúng 10,0 điểm mỗi mã và hoàn tất kiểm tra phương án. Giáo viên duyệt nội dung trước khi xuất Word.';
-  }catch(error){if(epoch===SESSION.epoch())box.textContent='Chưa hoàn tất: '+error.message+'\nPhần đã đạt được giữ trong tab này. Có thể bấm Tạo đề để tiếp tục.';}
+  }catch(error){if(epoch===SESSION.epoch()){const count=draft?.parts?.reduce((n,p)=>n+(p?.questions?.length||0),0)||0;box.textContent='Chưa hoàn tất: '+error.message+'\nĐã giữ '+count+' câu/ý đạt trong tab này.'+(error.cooldownNotice?'':' Có thể bấm Tạo đề để tiếp tục.');}}
   finally{if(epoch===SESSION.epoch()){watchingJob=false;btn.disabled=false;$('#cancelGenerationBtn')?.classList.add('hidden');}}
 }
 async function importLessonSources(file){
@@ -878,6 +910,7 @@ async function importLessonSources(file){
   finally{if($('#lessonSourcesFile'))$('#lessonSourcesFile').value='';}
 }
 function clearPrivateSession(){
+  apiCooldowns.clear();
   watchingJob=false;state.apiOk=false;state.models=[];state.model='auto';state.exam=null;state.generationDraft=null;state.editHistory=[];state.reviewProposal=null;state.aiReview=null;
   state.matrix={};state.selected.clear();state.teacherSpec={};state.specOverrides={};state.specDirty=false;
   $('#matrixDialog')?.close?.();state.dialog=null;

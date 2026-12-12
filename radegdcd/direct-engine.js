@@ -1,7 +1,7 @@
-// GDCD V3.1.0 · browser-only multi-provider engine
+// GDCD V3.1.1 · browser-only multi-provider engine
 (()=>{
 const R = globalThis.GDCD_RELIABILITY;
-const PIPELINE_VERSION = '3.1.0';
+const PIPELINE_VERSION = '3.1.1';
 function aiError(code,message,extra = {}) {return Object.assign(new Error(message),{code,...extra});}
 function generationSchema(payload) {
   const task = payload._task || 'generate';
@@ -760,8 +760,9 @@ async function compatRequest(provider,key,path,body,env,ms){
     const status=response.status,code=String(data?.error?.code||'');
     const labels={400:'Yêu cầu hoặc mô hình không tương thích.',401:'API key không hợp lệ hoặc đã hết hạn.',402:'Tài khoản không đủ số dư.',403:'Không có quyền truy cập hoặc khu vực không được hỗ trợ.',404:'Không tìm thấy API hoặc mô hình.',429:'Vượt hạn mức hoặc tốc độ gọi API.',500:'Máy chủ AI gặp lỗi.',502:'Máy chủ AI trung gian gặp lỗi.',503:'Dịch vụ AI tạm thời không khả dụng.',504:'Máy chủ AI hết thời gian chờ.'};
     // Never echo remote error text, which can include credentials.
-    const retry=Number(response.headers.get('Retry-After')||0);
-    throw aiError(status===429?'AI_RATE_LIMIT':status===401?'AI_AUTH':status===402?'AI_BILLING':status===403?'AI_PERMISSION':status===404?'AI_MODEL_UNAVAILABLE':status>=500?'AI_UPSTREAM':'AI_REQUEST_INVALID',cfg.label+': '+(labels[status]||'API trả lỗi.')+(code==='insufficient_quota'?' Tài khoản đã hết hạn mức.':''),{httpStatus:status,retryAfterMs:Number.isFinite(retry)?retry*1000:0});
+    const retry=googleRetryAfterMs({},response.headers.get('Retry-After')||'');
+    const exhausted=status===429&&/^(insufficient_quota|quota_exceeded|billing_hard_limit_reached|credits_exhausted)$/i.test(code);
+    throw aiError(exhausted?'AI_QUOTA_EXHAUSTED':status===429?'AI_RATE_LIMIT':status===401?'AI_AUTH':status===402?'AI_BILLING':status===403?'AI_PERMISSION':status===404?'AI_MODEL_UNAVAILABLE':status>=500?'AI_UPSTREAM':'AI_REQUEST_INVALID',cfg.label+': '+(labels[status]||'API trả lỗi.')+(exhausted?' Tài khoản đã hết hạn mức hoặc cần kiểm tra thanh toán; không tự thử lại liên tục.':''),{httpStatus:status,quotaKind:exhausted?'account':'',retryAfterMs:Number.isFinite(retry)&&retry>0?retry:0});
   }
   if(!data||typeof data!=='object')throw aiError('AI_JSON_INVALID','API chưa trả dữ liệu JSON hợp lệ.',{httpStatus:502});
   return data;
@@ -815,7 +816,7 @@ function isHighDemandError(error) {
 }
 __name(isHighDemandError, "isHighDemandError");
 function retryableAIError(error) {
-  if (["GEMINI_RELAY_CONFIG","GEMINI_RELAY_AUTH","GEMINI_RELAY_PROTOCOL","CF_DAILY_LIMIT","GOOGLE_DAILY_LIMIT","GOOGLE_LOCATION_UNSUPPORTED","GEMINI_MODEL_UNAVAILABLE","CF_BINDING_MISSING","AI_BLOCKED","AI_TRUNCATED","AI_RETRY_LATER"].includes(error?.code) || isCloudflareDailyLimit(error)) return false;
+  if (["AI_QUOTA_EXHAUSTED","AI_BILLING","GEMINI_RELAY_CONFIG","GEMINI_RELAY_AUTH","GEMINI_RELAY_PROTOCOL","CF_DAILY_LIMIT","GOOGLE_DAILY_LIMIT","GOOGLE_LOCATION_UNSUPPORTED","GEMINI_MODEL_UNAVAILABLE","CF_BINDING_MISSING","AI_BLOCKED","AI_TRUNCATED","AI_RETRY_LATER"].includes(error?.code) || isCloudflareDailyLimit(error)) return false;
   if (error?.code === "AI_JSON_INVALID" || error?.code === "AI_EMPTY_RESPONSE" || isJsonModeError(error)) return true;
   const status = Number(error?.httpStatus || error?.status || 0);
   if ([408, 409, 429, 500, 502, 503, 504].includes(status)) return true;
