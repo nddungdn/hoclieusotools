@@ -1,13 +1,14 @@
-// GDCD V3.0.0 · browser-only multi-provider engine
+// GDCD V3.1.0 · browser-only multi-provider engine
 (()=>{
 const R = globalThis.GDCD_RELIABILITY;
-const PIPELINE_VERSION = '3.0.0';
+const PIPELINE_VERSION = '3.1.0';
 function aiError(code,message,extra = {}) {return Object.assign(new Error(message),{code,...extra});}
 function generationSchema(payload) {
   const task = payload._task || 'generate';
   const str = {type:'string'}, arr = (items,n) => ({type:'array',items,...(n == null ? {} : {minItems:n,maxItems:n})});
   const obj = (properties,required = Object.keys(properties)) => ({type:'object',properties,required});
-  if (task === 'verify') return obj({results:arr(obj({questionId:str,passed:{type:'boolean'},correctAnswers:arr(str),unambiguous:{type:'boolean'},distractorPlausible:{type:'boolean'},reason:str}),payload.questions.length)});
+  if (task === 'verify') return obj({results:arr(obj({questionId:str,passed:{type:'boolean'},correctAnswers:arr(str),unambiguous:{type:'boolean'},distractorPlausible:{type:'boolean'},wrongOptions:arr(obj({label:str,plausible:{type:'boolean'},near:{type:'boolean'},misconception:str,reason:str})),reason:str}),payload.questions.length)});
+  if(task==='verify-essay')return obj({passed:{type:'boolean'},singleSituation:{type:'boolean'},allPartsGrounded:{type:'boolean'},levelsCorrect:{type:'boolean'},reason:str});
   if (task !== 'generate' || !payload.requestedSlots?.length) return null;
   const cfg = payload.matrix[0], count = payload.requestedSlots.length;
   const properties = {questionId:{type:'string',enum:payload.requestedSlots.map(x => x.questionId)},prompt:str,context:str};
@@ -97,7 +98,7 @@ function lockQuestion(raw,item,slot) {
 async function verifyChoices(questions,payload,run) {
   const choices = questions.filter(q => q.form === 'TNKQ' && ['single','multiple'].includes(q.subtype));
   if (!choices.length) return {passed:questions,issues:[]};
-  const prompt = `Bạn là người thẩm định độc lập câu hỏi GDCD THCS. Dựa trên học liệu/đặc tả được cung cấp, tự xác định đáp án trước khi đối chiếu khóa. Kiểm tra tính đúng, đúng mức độ và duy nhất đáp án đúng nhất (hoặc tập đáp án với câu nhiều lựa chọn). Cả ba phương án sai phải hợp lí; ít nhất một nhiễu khai thác nhầm lẫn kiến thức thật, không chỉ gần chữ. Kiểm tra diễn đạt, tính song song, độ dài và không gợi lộ đáp án. Nếu thiếu căn cứ hoặc có hai đáp án cùng đúng thì passed=false. Mỗi kết quả phải có questionId, passed, correctAnswers là mảng chữ cái, unambiguous, distractorPlausible, reason giải thích cụ thể. Không mặc nhiên tin các lí giải do người viết câu tự khai.`;
+  const prompt = `Bạn là người thẩm định độc lập câu hỏi GDCD THCS. Dựa trên học liệu/đặc tả được cung cấp, tự xác định đáp án trước khi đối chiếu khóa. Kiểm tra tính đúng, đúng mức độ và duy nhất đáp án đúng nhất (hoặc tập đáp án với câu nhiều lựa chọn). ĐỘ NHIỄU BẮT BUỘC: mọi phương án sai đều cùng trường kiến thức, cùng bình diện, cùng cấu trúc và mức khái quát với đáp án. Câu một lựa chọn có ít nhất HAI nhiễu gần đáp án đúng về nội dung, mỗi nhiễu sai ở một điều kiện, bản chất, phạm vi hoặc cách áp dụng xác định được; nhiễu còn lại cũng phải đáng tin với học sinh chưa nắm chắc bài. Câu nhiều lựa chọn có tất cả nhiễu hợp lí và ít nhất một nhiễu gần. Không dùng hành vi sai trái lộ liễu, vô lí, trái đạo đức hiển nhiên, lạc đề, từ tuyệt đối làm mẹo, hoặc một đáp án tích cực đối lập các đáp án tiêu cực. Không nâng mức độ nhận thức vượt ma trận, không đánh đố và không tạo hai đáp án cùng đúng. Mỗi lí giải của phương án sai phải nêu nhầm lẫn cụ thể và căn cứ khiến nó sai. Thẩm định từng phương án sai một cách riêng biệt: wrongOptions là mảng các đối tượng {label,plausible,near,misconception,reason}, label là chữ cái phương án sai, plausible là học sinh chưa nắm chắc kiến thức có thể chọn, near là gần đáp án đúng về bản chất chứ không phải gần chữ, misconception là nhầm lẫn kiến thức cụ thể, reason là căn cứ bác bỏ. Không chấm đạt nếu thiếu bất kì phương án sai nào hoặc không đủ số nhiễu gần. Kiểm tra diễn đạt, tính song song, độ dài và không gợi lộ đáp án. Nếu thiếu căn cứ hoặc có hai đáp án cùng đúng thì passed=false. Mỗi kết quả phải có questionId, passed, correctAnswers là mảng chữ cái, unambiguous, distractorPlausible, reason giải thích cụ thể. Không mặc nhiên tin các lí giải do người viết câu tự khai.`;
   const lessonIds=new Set(choices.map(q=>q.lessonId));
   const result = await run(prompt,{_task:'verify',questions:choices,lessons:payload.lessons.filter(l=>lessonIds.has(l.id)),source:Object.fromEntries(Object.entries(payload.source||{}).filter(([id])=>lessonIds.has(id)))},Math.min(5000,1000+choices.length*700),'verify');
   const rows = result.data?.results;
@@ -108,17 +109,29 @@ async function verifyChoices(questions,payload,run) {
     const matches = rows.filter(x => x.questionId === q.questionId), row = matches[0];
     const answer = (Array.isArray(q.answer) ? q.answer : [q.answer]).slice().sort();
     const sameAnswer = Array.isArray(row?.correctAnswers) && JSON.stringify(row.correctAnswers.slice().sort()) === JSON.stringify(answer);
-    if (matches.length === 1 && row.passed === true && row.unambiguous === true && row.distractorPlausible === true && sameAnswer && String(row.reason || '').trim().length >= 12) {
-      q.verification = {status:'passed',contentHash:R.contentHash(q),model:result.resolved?.model || '',scope:payload.source?.[q.lessonId] ? 'learning-source' : 'descriptor',reason:String(row.reason).slice(0,1200)};
+    const wrong=['A','B','C','D'].filter(x=>!answer.includes(x)), audit=Array.isArray(row?.wrongOptions)?row.wrongOptions:[];
+    const auditOK=audit.length===wrong.length&&wrong.every(label=>{const a=audit.filter(x=>x.label===label);return a.length===1&&a[0].plausible===true&&String(a[0].misconception||'').trim().length>=8&&String(a[0].reason||'').trim().length>=8;})&&audit.filter(x=>x.near===true).length>=(q.subtype==='single'?2:1);
+    if (auditOK && matches.length === 1 && row.passed === true && row.unambiguous === true && row.distractorPlausible === true && sameAnswer && String(row.reason || '').trim().length >= 12) {
+      q.verification = {status:'passed',contentHash:R.contentHash(q),model:result.resolved?.model || '',scope:payload.source?.[q.lessonId] ? 'learning-source' : 'descriptor',reason:String(row.reason).slice(0,1200),qualityVersion:3};
       passed.push(q);
-    } else issues.push({questionId:q.questionId,category:'Thẩm định câu',message:String(row?.reason || 'Chưa đủ kết quả thẩm định, khóa đáp án không thống nhất hoặc nhiễu chưa đạt.').slice(0,1200)});
+    } else issues.push({questionId:q.questionId,category:'Thẩm định câu',message:String(!auditOK?'Phương án nhiễu chưa đạt: từng nhiễu phải có nhầm lẫn cụ thể, tất cả phải hợp lí và đủ số nhiễu gần. '+(row?.reason||''):row?.reason || 'Chưa đủ kết quả thẩm định, khóa đáp án không thống nhất hoặc nhiễu chưa đạt.').slice(0,1200)});
   }
   return {passed,issues};
+}
+async function verifyEssaySituation(q,payload,run,paired=null){
+  if(q.form!=='TL'||q.essayType!=='situation')return null;
+  const parts=paired?[{level:paired.level,prompt:paired.prompt,answer:paired.answer},{level:q.level,prompt:q.prompt,answer:q.answer}]:q.parts?.length?q.parts:[{level:q.level,prompt:q.prompt,answer:q.answer}];
+  const prompt="Thẩm định câu tự luận GDCD. Mỗi câu tự luận tình huống chỉ có MỘT tình huống chung, một bối cảnh/sự việc thống nhất; mọi ý a,b,c,d phải trực tiếp khai thác dữ kiện, nhân vật, vấn đề của tình huống đó. Không tạo tình huống a/b riêng, không đặt tình huống mới trong prompt từng ý. Với Thông hiểu, yêu cầu nhận xét/giải thích có căn cứ từ tình huống; với Vận dụng, yêu cầu đề xuất hành động, lựa chọn cách xử lí hoặc giải pháp khả thi chính trong tình huống ấy, không gợi sẵn đáp án và không chỉ nhắc lại lí thuyết. Nếu câu trực tiếp thì không ép thêm tình huống. Kiểm tra dữ kiện đủ, mỗi ý khai thác tình huống, không có sự việc mới độc lập, không gợi sẵn cách xử lí, mức nhận thức đúng từng ý. Trả JSON {passed:boolean,singleSituation:boolean,allPartsGrounded:boolean,levelsCorrect:boolean,reason:string}. Chỉ passed=true nếu tất cả điều kiện đạt.";
+  const result=await run(prompt,{_task:'verify-essay',context:q.context,parts,lesson:payload.lessons.find(l=>l.id===q.lessonId),source:payload.source?.[q.lessonId]||{}},2500,'verify');
+  const row=result.data;
+  return row?.passed===true&&row.singleSituation===true&&row.allPartsGrounded===true&&row.levelsCorrect===true?null:String(row?.reason||'Tình huống chung hoặc mức độ các ý chưa đạt.').slice(0,1000);
 }
 async function generateReliableChunk({item,payload,accepted = [],pending = [],previous = [],feedback = '',systemPrompt,run,normalize,validate}) {
   const slotMap = new Map(item.slots.map(s => [s.questionId,s]));
   const kept = new Map(), candidates = new Map(), issues = [], signatures = new Set(previous.map(questionKey));
   const configs = new Map(item.payload.matrix.map(c => [c.id,c]));
+  const paired=item.sharedPreviousId?previous.find(q=>q.questionId===item.sharedPreviousId):null;
+  if(item.sharedPreviousId&&!paired?.context)throw aiError('SHARED_CONTEXT_MISSING','Chưa có tình huống chung từ ý trước. Hãy tạo lại đề.',{httpStatus:422});
   function ingest(rows,isPending = false) {
     for (const raw of rows) {
       const slot = slotMap.get(raw?.questionId); if (!slot || kept.has(slot.questionId) || candidates.has(slot.questionId)) continue;
@@ -126,6 +139,7 @@ async function generateReliableChunk({item,payload,accepted = [],pending = [],pr
       if (!locked) continue;
       const key = questionKey(locked);
       const bad = R.questionIssues(locked,configs,{explanations:true});
+      if(paired&&String(locked.context||'').trim()!==String(paired.context||'').trim())bad.push({category:'Tình huống',message:'Ý sau phải sử dụng nguyên văn tình huống của ý trước, không thêm hoặc đổi tình huống.'});
       if (!bad.length) {try {validate({examCodes:[{code:'A',questions:[locked]}]},{...item.payload,matrix:[{...item.payload.matrix[0],count:locked.matrixCount || 1,total:locked.points}],setup:{...payload.setup,examCodes:1}},{softQuestionQuality:false});} catch(e) {bad.push({category:'Cấu trúc câu',message:e.message});}}
       if (signatures.has(key)) bad.push({category:'Câu trùng',message:'Câu hỏi bị lặp trong nhóm.'});
       if (bad.length) {issues.push(...bad.map(x => ({questionId:slot.questionId,...x})));continue;}
@@ -140,6 +154,8 @@ async function generateReliableChunk({item,payload,accepted = [],pending = [],pr
     const work = JSON.parse(JSON.stringify(item.payload));
     work.requestedSlots = missing;
     work._task = 'generate';
+    if(item.sharedNextLevel)work.setup.extraNotes+='\nĐây là ý đầu của câu nhiều mức độ; xây dựng MỘT tình huống chung đủ dữ kiện cho ý hiện tại và ý tiếp theo ở mức '+item.sharedNextLevel+'. Không giải quyết thay học sinh.';
+    if(paired){work.sharedSituation={context:paired.context,previousLevel:paired.level,previousPrompt:paired.prompt};work.setup.extraNotes+='\nBẮT BUỘC: sao chép nguyên văn sharedSituation.context vào context. Chỉ viết ý tiếp theo, trực tiếp khai thác cùng tình huống và không lặp yêu cầu ý trước. Không thêm sự việc hoặc nhân vật độc lập. Quy tắc này thay thế yêu cầu tránh lặp tình huống.';}
     work.matrix[0].count = Number(item.payload.matrix[0].count) === .5 ? .5 : missing.length;
     work.matrix[0].total = Math.round(work.matrix[0].count * item.cfg.pointsPerQuestion * 100)/100;
     work.setup.extraNotes += `\nLƯỢT NÀY CHỈ ĐIỀN ${missing.length} VỊ TRÍ: ${missing.map(s => s.questionId).join(', ')}. Không thêm câu ngoài danh sách. Không tạo lại các câu đã đạt. ${feedback}\nCÂU ĐÃ CÓ, KHÔNG LẶP: ${[...previous,...kept.values(),...candidates.values()].map(q => `${q.context || ''} ${q.prompt || ''}`).join(' | ')}\nVới câu lựa chọn: trả optionRationales gồm bốn lí giải đúng/sai theo thứ tự phương án, distractorRationale nêu nhầm lẫn cụ thể và dấu hiệu làm nhiễu sai. Mọi phương án phải có vẻ hợp lí; không dùng nhiễu vô lí/khác chủ đề. Không nhắc chữ A/B/C/D trong các lí giải vì hệ thống có thể hoán vị.`;
@@ -171,7 +187,7 @@ async function generateReliableChunk({item,payload,accepted = [],pending = [],pr
     } catch(error) {error.partialQuestions=[...kept.values()];error.pendingQuestions=[...candidates.values()];throw error;}
   }
   if (candidates.size) {
-    try {const checked = await verifyChoices([...candidates.values()],payload,run);checked.passed.forEach(q => kept.set(q.questionId,q));issues.push(...checked.issues);}
+    try {const checked = await verifyChoices([...candidates.values()],payload,run);for(const q of checked.passed){const problem=await verifyEssaySituation(q,payload,run,paired);if(problem)issues.push({questionId:q.questionId,category:'Tình huống',message:problem});else kept.set(q.questionId,q);}issues.push(...checked.issues);}
     catch(error) {error.partialQuestions=[...kept.values()];error.pendingQuestions=[...candidates.values()];throw error;}
   }
   return {questions:item.slots.map(s => kept.get(s.questionId)).filter(Boolean),missingSlots:item.slots.filter(s => !kept.has(s.questionId)).map(s => s.questionId),issues};
@@ -1082,11 +1098,13 @@ function mergeHalfEssayQuestions(out) {
         continue;
       }
       const index = pending.get(key), first = questions[index], pair = [first, q];
-      const contexts = pair.map((x, i) => x.context ? `Tình huống ${String.fromCharCode(97 + i)}: ${x.context}` : "").filter(Boolean);
+      const situation=first.essayType==='situation';
+      if(situation&&(!String(first.context||'').trim()||String(first.context||'').trim()!==String(q.context||'').trim()))throw aiError('SHARED_CONTEXT_MISMATCH','Hai ý tự luận không dùng cùng một tình huống; không được ghép hai tình huống độc lập.',{httpStatus:422});
+      const contexts=pair.map(x=>String(x.context||'').trim()).filter(Boolean);
       questions[index] = {
         questionId: pair.map(x=>x.questionId || x.configId).join("+"), number: first.number, lessonId: first.lessonId, level: first.level, form: "TL", subtype: "essay",
         essayType: first.essayType || "direct", prompt: "Trả lời các yêu cầu sau:",
-        context: first.context && first.context === q.context ? first.context : contexts.join("\n\n"),
+        context: situation?first.context:(contexts[0]||""),
         points: roundScore(first.points + q.points),
         parts: pair.map((x, i) => ({ questionId:x.questionId, label: String.fromCharCode(97 + i), configId: x.configId, level: x.level,
           matrixCount: 0.5, points: x.points, prompt: x.prompt, answer: x.answer, rubric: x.rubric }))
@@ -1612,7 +1630,14 @@ function cleanReviewResult(x) {
 }
 __name(cleanReviewResult, "cleanReviewResult");
 function generationSteps(payload) {
-  return addSlotIds([...tnChunkPayloads(payload), ...tlChunkPayloads(payload)]);
+  const steps=addSlotIds([...tnChunkPayloads(payload),...tlChunkPayloads(payload)]),pending=new Map();
+  for(const item of steps){
+    if(item.form!=='TL'||Number(item.payload.matrix[0].count)!==.5||item.cfg.essayType!=='situation')continue;
+    const key=JSON.stringify([item.cfg.lessonId,item.cfg.essayType]);
+    if(pending.has(key)){const first=pending.get(key);item.sharedPreviousId=first.slots[0].questionId;first.sharedNextLevel=item.cfg.levelName||item.cfg.level;pending.delete(key);}
+    else pending.set(key,item);
+  }
+  return steps;
 }
 function checkedGenerationPayload(body) {
   const payload = cleanPayload(body.payload || {});
@@ -1731,6 +1756,7 @@ ${env.SYSTEM_PROMPT_C}`;
         basicQuestionValidation(q, original);
         const verified=await verifyChoices([q],payload,(prompt,work,tokens,task)=>runJsonAIWithFallback(env,resolved,prompt,work,tokens,task,plan.fallback));
         if(!verified.passed.length)throw aiError("AI_REVIEW_FAILED",verified.issues.map(x=>x.message).join(" "),{httpStatus:422});
+        const essayProblem=await verifyEssaySituation(q,payload,(prompt,work,tokens,task)=>runJsonAIWithFallback(env,resolved,prompt,work,tokens,task,plan.fallback));if(essayProblem)throw aiError('AI_REVIEW_FAILED',essayProblem,{httpStatus:422});
         const scan = safetyScanExam({ examCodes: [{ code: String(target.code || "A"), questions: [q] }] });
         const severe = scan.filter((x) => x.severity === "block");
         if (severe.length) throw new Error(severe.map((x) => x.message).join(" "));

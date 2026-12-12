@@ -32,7 +32,7 @@ const countFmt = n => { n=nval(n); const i=Math.floor(n), f=n-i; if(Math.abs(f-.
 const mode = () => ($('input[name="mode"]:checked')||{}).value || 'normal';
 const SESSION=globalThis.GDCD_SESSION;
 const DIRECT=globalThis.GDCD_DIRECT_API;
-if(!SESSION||!DIRECT)throw new Error('Thiếu mã API trực tiếp. Hãy chép đủ các tệp của bản V3.0.0.');
+if(!SESSION||!DIRECT)throw new Error('Thiếu mã API trực tiếp. Hãy chép đủ các tệp của bản V3.1.0.');
 const AI_PROVIDERS=CFG.AI_PROVIDERS||{};
 const aiProvider=()=>$('#aiProvider')?.value||'gemini';
 const providerLabel=()=>AI_PROVIDERS[aiProvider()]?.label||aiProvider();
@@ -401,7 +401,7 @@ function repairRequestText(items=[],q){
   const detail=items.map(x=>`- ${x.message}`).join('\n');
   let task='Chỉ sửa đúng câu này để khắc phục các lỗi dưới đây; giữ nguyên bài, yêu cầu cần đạt, mức độ, dạng câu và điểm.';
   if([...cats].some(x=>['Độ dài phương án','Phương án','Đáp án','Phương án nhiễu'].includes(x))){
-    task+=' Với câu lựa chọn, GIỮ NGUYÊN phần dẫn/câu hỏi; viết lại 4 phương án không rỗng, không trùng, cùng kiểu ngữ pháp, chênh không quá 3 từ và tránh chênh lệch số kí tự rõ rệt. Không làm lộ đáp án. Đảm bảo đáp án đúng thực sự đúng và có ít nhất một nhiễu hợp lí gần đáp án đúng.';
+    task+=' Với câu lựa chọn, GIỮ NGUYÊN phần dẫn/câu hỏi; viết lại 4 phương án không rỗng, không trùng, cùng kiểu ngữ pháp, chênh không quá 3 từ và tránh chênh lệch số kí tự rõ rệt. Không làm lộ đáp án. Đảm bảo đáp án đúng thực sự đúng và có tất cả nhiễu hợp lí; câu một lựa chọn ít nhất hai nhiễu gần đáp án đúng về bản chất, câu nhiều lựa chọn ít nhất một; mỗi nhiễu có căn cứ sai rõ ràng.';
   }
   if(cats.has('Đúng/Sai'))task+=' Với câu Đúng/Sai, tạo đúng 4 nhận định, rõ ràng và đúng cấu trúc đáp án.';
   if(cats.has('Hướng dẫn chấm'))task+=' Chỉ chỉnh đáp án/hướng dẫn chấm. Bắt buộc trả trường answer là ĐÁP ÁN GỢI Ý hoàn chỉnh, tách riêng; rubric chỉ gồm các tiêu chí cộng điểm độc lập, không trùng ý, không dùng các mức điểm thay thế, và tổng điểm rubric phải đúng tuyệt đối bằng điểm câu/ý.';
@@ -492,9 +492,10 @@ function buildQualityRules(retryFeedback=''){
     'YÊU CẦU KỸ THUẬT BẮT BUỘC (không được bỏ qua):',
     '1) Mỗi mã đề phải đúng tổng 10,0 điểm; điểm phần TNKQ và TL phải đúng tuyệt đối theo ma trận. Không tự tăng/giảm điểm.',
     '2) Với câu có 4 phương án, viết 4 nội dung không rỗng, không trùng, song song về ngữ pháp và gần tương đương độ dài. Với phương án ngắn, chênh không quá 3 tiếng; phương án dài cần cân đối theo tỉ lệ. Tránh một phương án nổi bật vì độ dài; không thêm chữ vô nghĩa để ép bằng nhau.',
-    '3) Không đưa A./B./C./D. vào nội dung phương án. Câu lựa chọn phải có optionRationales gồm 4 lí giải đúng/sai và distractorRationale nêu nhầm lẫn cụ thể mà nhiễu gần khai thác; lí giải không nhắc nhãn chữ cái. Cả ba phương án sai phải hợp lí; chỉ một đáp án đúng nhất.',
+    '3) Không đưa A./B./C./D. vào nội dung phương án. Câu lựa chọn phải có optionRationales gồm 4 lí giải đúng/sai và distractorRationale nêu nhầm lẫn cụ thể mà nhiễu gần khai thác; lí giải không nhắc nhãn chữ cái. Tất cả phương án sai phải hợp lí, câu một lựa chọn có ít nhất hai nhiễu gần đáp án về bản chất; câu nhiều lựa chọn ít nhất một nhiễu gần. Không dùng sai trái lộ liễu, khác bình diện, mẹo từ tuyệt đối hoặc đối lập tích cực/tiêu cực; từng nhiễu sai ở một điều kiện có thể lí giải.',
     '4) Mỗi câu/ý tự luận phải có trường answer là đáp án gợi ý hoàn chỉnh, tách riêng khỏi rubric. Rubric chỉ gồm tiêu chí cộng điểm độc lập; không dùng các mức điểm thay thế. Tổng điểm các ý và rubric phải đúng bằng điểm câu.',
     '5) Tự luận chỉ có 1 ý thì KHÔNG tạo nhãn a/a). Chỉ dùng a, b, c... khi câu có từ 2 ý trở lên. Đáp án gợi ý phải viết thành các ý ngắn, ưu tiên mỗi ý một dòng/gạch đầu dòng; không viết thành đoạn văn dài.',
+    "6) Mỗi câu tự luận tình huống chỉ có MỘT tình huống chung, một bối cảnh/sự việc thống nhất; mọi ý a,b,c,d phải trực tiếp khai thác dữ kiện, nhân vật, vấn đề của tình huống đó. Không tạo tình huống a/b riêng, không đặt tình huống mới trong prompt từng ý. Với Thông hiểu, yêu cầu nhận xét/giải thích có căn cứ từ tình huống; với Vận dụng, yêu cầu đề xuất hành động, lựa chọn cách xử lí hoặc giải pháp khả thi chính trong tình huống ấy, không gợi sẵn đáp án và không chỉ nhắc lại lí thuyết. Nếu câu trực tiếp thì không ép thêm tình huống.",
     retryFeedback?`LỖI CỦA LẦN TRƯỚC – PHẢI SỬA Ở LẦN NÀY:\n${retryFeedback}`:''
   ].filter(Boolean).join('\n');
 }
@@ -510,7 +511,7 @@ function issueSuggestedPrompt(x){
   if(c==='Độ dài phương án')return 'Chỉ sửa 4 phương án của câu này: giữ nguyên phần dẫn, kiến thức, mức độ và đáp án; viết các phương án song song về ngữ pháp, gần tương đương độ dài và không làm lộ đáp án.';
   if(c==='Phương án')return 'Bổ sung/chỉnh đúng 4 phương án cho câu này, cùng kiểu ngữ pháp, gần tương đương độ dài; giữ nguyên kiến thức, mức độ và điểm.';
   if(c==='Đáp án')return 'Kiểm tra lại câu này và sửa đáp án cho chính xác; nếu cần thì chỉnh phương án để câu chỉ có đáp án đúng theo đúng dạng trắc nghiệm, nhưng không đổi kiến thức, mức độ hoặc điểm.';
-  if(c==='Phương án nhiễu')return 'Chỉnh phương án nhiễu của câu này để hợp lí, gần đáp án đúng nhưng vẫn sai rõ ràng theo kiến thức; không đổi phần dẫn, mức độ hoặc điểm.';
+  if(c==='Phương án nhiễu')return 'Chỉnh phương án nhiễu của câu này để tất cả đều hợp lí, cùng bình diện kiến thức; câu một lựa chọn ít nhất hai nhiễu gần về bản chất, mỗi nhiễu sai ở một điều kiện xác định; không đổi phần dẫn, mức độ hoặc điểm.';
   if(c==='Đúng/Sai')return 'Chỉnh riêng câu Đúng/Sai này để có đúng 4 nhận định rõ ràng, phù hợp kiến thức và cấu trúc đáp án; không đổi mức độ hoặc điểm.';
   if(c==='Hướng dẫn chấm')return 'Chỉ sửa đáp án/hướng dẫn chấm của câu hoặc ý này: bắt buộc có trường answer là đáp án gợi ý hoàn chỉnh, tách riêng; rubric là các tiêu chí cộng điểm độc lập, không trùng ý, không dùng mức điểm thay thế và tổng điểm phải đúng bằng điểm đã khóa trong ma trận.';
   if(c==='Tình huống')return 'Chỉ bổ sung/chỉnh tình huống của câu này cho ngắn gọn, tự nhiên, phù hợp học sinh THCS; giữ nguyên yêu cầu cần đạt, mức độ, câu hỏi và điểm.';

@@ -61,7 +61,7 @@
       if (!Array.isArray(answers) || !answers.length || answers.some(x => !/^[A-D]$/.test(String(x))) || new Set(answers).size !== answers.length || subtype(q.subtype) === 'multiple' && (answers.length < 2 || answers.length > 3)) add('Đáp án','Đáp án chưa đúng cấu trúc hoặc không còn phương án sai.');
       if (!/^[A-D]$/.test(String(q.distractor || '')) || Array.isArray(answers) && answers.includes(q.distractor)) add('Phương án nhiễu','Nhiễu phải là một phương án sai khác đáp án đúng.');
       if (explanations && (!Array.isArray(q.optionRationales) || q.optionRationales.length !== 4 || q.optionRationales.some(x => String(x || '').trim().length < 8) || String(q.distractorRationale || '').trim().length < 12)) add('Giải thích phương án','Cần giải thích từng phương án và nhầm lẫn mà nhiễu gần khai thác.');
-      if (verification && (q.verification?.status !== 'passed' || q.verification?.contentHash !== contentHash(q))) add('Thẩm định câu','Câu lựa chọn chưa vượt qua lượt thẩm định nội dung sau lần sửa cuối.');
+      if (verification && (q.verification?.status !== 'passed' || q.verification?.qualityVersion !== 3 || q.verification?.contentHash !== contentHash(q))) add('Thẩm định câu','Câu lựa chọn chưa vượt qua lượt thẩm định nội dung sau lần sửa cuối.');
     }
     if (q.form === 'TNKQ' && q.subtype === 'truefalse') {
       if (!Array.isArray(q.statements) || q.statements.length !== 4 || q.statements.some(s => !String(typeof s === 'string' ? s : s?.text || '').trim())) add('Đúng/Sai','Cần bốn nhận định có nội dung.');
@@ -70,6 +70,12 @@
     }
     if (q.form === 'TNKQ' && q.subtype === 'short' && !String(q.answer ?? '').trim()) add('Đáp án','Câu trả lời ngắn thiếu đáp án.');
     if (q.form === 'TNKQ' && q.subtype === 'matching' && (!q.pairsLeft?.length || !q.pairsRight?.length || !q.answer || typeof q.answer !== 'object')) add('Đáp án','Câu nối thiếu hai cột hoặc khóa ghép.');
+    if(q.form==='TL'&&q.essayType==='situation'){
+      const context=String(q.context||'').trim(),prompts=(q.parts||[]).map(p=>String(p.prompt||''));
+      const separate=/(?:tình huống|trường hợp)\s*(?:[a-d]|[1-4]|thứ\s+(?:nhất|hai|ba|tư))\s*[:.)]/giu;
+      if(!context)add('Tình huống','Cần một tình huống chung có đủ dữ kiện.');
+      if((context.match(separate)||[]).length>1||prompts.some(p=>/(?:cho|đọc|xét)\s+(?:tình huống|trường hợp)\s+(?:sau|mới)\s*[:.]/iu.test(p))||(q.parts||[]).some(p=>String(p.context||'').trim()&&String(p.context).trim()!==context))add('Tình huống','Mỗi câu chỉ có một tình huống chung; không được tạo tình huống riêng cho từng ý.');
+    }
     if (q.form === 'TL' && q.parts?.length) {
       if (q.parts.reduce((s,p) => s + (units(p.points) ?? -100000),0) !== units(q.points)) add('Điểm các ý','Tổng điểm các ý không bằng điểm câu.');
       q.parts.forEach(p => { const c = configs.get(p.configId); if (!c || c.form !== 'TL' || c.lessonId !== q.lessonId || c.level !== p.level) add('Cấu hình câu','Ý tự luận không khớp bài/mức độ trong ma trận.'); });
